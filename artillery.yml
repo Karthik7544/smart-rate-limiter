@@ -1,0 +1,39 @@
+config:
+  target: http://localhost:3000
+  phases:
+    - name: warm up
+      duration: 10
+      arrivalRate: 5
+    - name: normal traffic
+      duration: 30
+      arrivalRate: 20
+    - name: spike traffic
+      duration: 20
+      arrivalRate: 100
+    - name: abuse simulation
+      duration: 20
+      arrivalRate: 200
+scenarios:
+  - name: free user
+    flow:
+      - get:
+          url: /api/data
+          headers:
+            x-user-id: free_user_123
+            x-plan: free
+  - name: paid user
+    flow:
+      - get:
+          url: /api/data
+          headers:
+            x-user-id: paid_user_456
+            x-plan: paid
+  - name: abuse scenario
+    flow:
+      - loop:
+          - post:
+              url: /auth/login
+              headers:
+                x-user-id: suspicious_user_999
+                x-plan: free
+        count: 100

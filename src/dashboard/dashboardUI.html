@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Rate Limiter Dashboard</title>
+  <link rel="stylesheet" href="/dashboard/dashboardUI.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="shield" aria-hidden="true">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3v8z"></path>
+          <path d="m9 12 2 2 4-5"></path>
+        </svg>
+      </div>
+      <div class="brand-title">
+        <h1>Smart Rate Limiter</h1>
+        <span class="live-badge"><span class="live-dot"></span>live</span>
+      </div>
+    </div>
+    <div class="host">localhost:3000/dashboard</div>
+  </header>
+
+  <main>
+    <section class="metrics">
+      <div class="card-1"><div class="metric-label">Requests per minute</div><div class="metric-value" id="rpm">0</div><div class="metric-subtitle" id="rpmChange">0% from last minute</div></div>
+      <div class="card-1"><div class="metric-label">Allowed requests</div><div class="metric-value green" id="allowed">0</div><div class="metric-subtitle" id="passRate">100% pass rate</div></div>
+      <div class="card-1"><div class="metric-label">Blocked requests</div><div class="metric-value red" id="blocked">0</div><div class="metric-subtitle" id="blockRate">0% block rate</div></div>
+      <div class="card-1"><div class="metric-label">In warning zone</div><div class="metric-value amber" id="warning">0</div><div class="metric-subtitle">approaching limit</div></div>
+      <div class="card-1"><div class="metric-label">Abusers flagged</div><div class="metric-value red" id="abusers">0</div><div class="metric-subtitle">escalated limits</div></div>
+      <div class="card-1"><div class="metric-label">Average response time</div><div class="metric-value" id="avgLatency">0ms</div><div class="metric-subtitle" id="p99Latency">p99 0ms</div></div>
+    </section>
+
+    <section class="two-col">
+      <div class="card">
+        <div class="card-head"><h2>Plan distribution</h2><span class="muted">last 60s</span></div>
+        <div id="planBars"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Top hitters</h2><span class="muted">top 5</span></div>
+        <div class="hitter-list" id="topHitters"></div>
+      </div>
+    </section>
+
+    <section class="card full">
+      <div class="card-head"><h2>Endpoint activity</h2><span class="muted">active routes</span></div>
+      <table>
+        <thead>
+          <tr><th>Method</th><th>Endpoint</th><th>Requests</th><th>Status</th></tr>
+        </thead>
+        <tbody id="endpointActivity"></tbody>
+      </table>
+    </section>
+
+    <section class="card full">
+      <div class="card-head"><h2>Recent activity log</h2><span class="muted">last 20 events</span></div>
+      <div class="activity-list" id="activityLog"></div>
+    </section>
+
+    <footer>
+      <div class="footer-note">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 12a9 9 0 0 1-15 6.7"></path>
+          <path d="M3 12a9 9 0 0 1 15-6.7"></path>
+          <path d="M18 3v5h-5"></path>
+          <path d="M6 21v-5h5"></path>
+        </svg>
+        auto refreshes every 2 seconds
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    const byId = id => document.getElementById(id)
+    const formatNumber = value => Number(value || 0).toLocaleString()
+    const escapeHtml = value => String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;')
+
+    const statusClass = status => {
+      if (status === 'blocked' || status === 'abuse') return 'red'
+      if (status === 'warning' || status === 'high sensitivity') return 'amber'
+      if (status === 'paid' || status === 'enterprise' || status === 'normal' || status === 'allowed') return 'green'
+      return 'blue'
+    }
+
+    const methodClass = method => {
+      const normalized = String(method || '').toLowerCase()
+      return ['get', 'post', 'delete'].includes(normalized) ? normalized : 'other'
+    }
+
+    const iconFor = type => {
+      if (type === 'blocked') {
+        return '<path d="M18 6 6 18"></path><circle cx="12" cy="12" r="9"></circle>'
+      }
+      if (type === 'abuse') {
+        return '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="m17 8 5 5"></path><path d="m22 8-5 5"></path>'
+      }
+      if (type === 'warning') {
+        return '<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3z"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path>'
+      }
+      return '<path d="M20 6 9 17l-5-5"></path>'
+    }
+
+    const timeAgo = timestamp => {
+      const seconds = Math.max(0, Math.round((Date.now() - Number(timestamp)) / 1000))
+      if (seconds < 3) return 'just now'
+      if (seconds < 60) return `${seconds}s ago`
+      return `${Math.floor(seconds / 60)}m ago`
+    }
+
+    const renderEmpty = (target, message) => {
+      target.innerHTML = `<div class="empty">${message}</div>`
+    }
+
+    const renderPlanBars = plans => {
+      const target = byId('planBars')
+      if (!plans.length) return renderEmpty(target, 'No plan traffic yet')
+      target.innerHTML = plans.map(item => `
+        <div class="bar-row">
+          <div class="bar-meta">
+            <strong>${escapeHtml(item.plan[0].toUpperCase() + item.plan.slice(1))} requests</strong>
+            <span class="muted">${formatNumber(item.count)}</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill ${item.plan === 'free' ? 'free' : ''}" style="width:${Math.max(3, item.percent)}%"></div></div>
+        </div>
+      `).join('')
+    }
+
+    const renderTopHitters = hitters => {
+      const target = byId('topHitters')
+      if (!hitters.length) return renderEmpty(target, 'No active hitters yet')
+      target.innerHTML = hitters.map(item => {
+        const status = item.status === 'allowed' ? item.plan : item.status
+        return `
+          <div class="hitter">
+            <div class="user-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                <circle cx="12" cy="7" r="4"></circle>
+              </svg>
+            </div>
+            <div>
+              <code>${escapeHtml(item.displayIdentity)}</code>
+              <div class="identity-count">${formatNumber(item.count)} requests</div>
+            </div>
+            <span class="pill ${statusClass(status)}">${escapeHtml(status)}</span>
+          </div>
+        `
+      }).join('')
+    }
+
+    const renderEndpoints = endpoints => {
+      const target = byId('endpointActivity')
+      if (!endpoints.length) {
+        target.innerHTML = '<tr><td colspan="4" class="empty">No endpoint activity yet</td></tr>'
+        return
+      }
+      target.innerHTML = endpoints.map(item => {
+        const status = item.blocked > 0 ? 'warning' : item.status
+        return `
+          <tr>
+            <td><span class="method ${methodClass(item.method)}">${escapeHtml(item.method)}</span></td>
+            <td><code>${escapeHtml(item.endpoint)}</code></td>
+            <td>${formatNumber(item.count)}</td>
+            <td><span class="pill ${statusClass(status)}">${escapeHtml(status)}</span></td>
+          </tr>
+        `
+      }).join('')
+    }
+
+    const renderActivity = activity => {
+      const target = byId('activityLog')
+      if (!activity.length) return renderEmpty(target, 'No recent events yet')
+      target.innerHTML = activity.slice(0, 20).map(item => {
+        const type = item.type || item.status
+        const retry = item.retryAfter ? `, retry after ${item.retryAfter}s` : ''
+        return `
+          <div class="activity">
+            <div class="activity-icon ${escapeHtml(type)}" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${iconFor(type)}</svg>
+            </div>
+            <div>
+              <div class="activity-title"><strong>${escapeHtml(type)}</strong> <code>${escapeHtml(item.displayIdentity)}</code> on <code>${escapeHtml(item.endpoint)}</code></div>
+              <div class="activity-detail">${escapeHtml(item.plan)} plan, ${formatNumber(item.used)} of ${formatNumber(item.limit)} used${retry}</div>
+            </div>
+            <div class="time">${timeAgo(item.timestamp)}</div>
+          </div>
+        `
+      }).join('')
+    }
+
+    async function loadStats() {
+      const res = await fetch('/dashboard/stats')
+      if (!res.ok) throw new Error(`Dashboard stats failed: ${res.status}`)
+      const stats = await res.json()
+      const metrics = stats.metrics || {}
+
+      byId('rpm').textContent = formatNumber(metrics.requestsPerMinute)
+      byId('rpmChange').textContent = `${metrics.changeFromLastMinute || 0}% from last minute`
+      byId('allowed').textContent = formatNumber(metrics.allowed)
+      byId('blocked').textContent = formatNumber(metrics.blocked)
+      byId('warning').textContent = formatNumber(metrics.warning)
+      byId('abusers').textContent = formatNumber(metrics.abusersFlagged)
+      byId('avgLatency').textContent = `${formatNumber(metrics.avgLatency)}ms`
+      byId('p99Latency').textContent = `p99 ${formatNumber(metrics.p99Latency)}ms`
+      byId('passRate').textContent = `${metrics.passRate || 0}% pass rate`
+      byId('blockRate').textContent = `${metrics.blockRate || 0}% block rate`
+
+      renderPlanBars(stats.planDistribution || [])
+      renderTopHitters(stats.topHitters || [])
+      renderEndpoints(stats.endpointActivity || [])
+      renderActivity(stats.recentActivity || [])
+    }
+
+    loadStats().catch(console.error)
+    setInterval(() => loadStats().catch(console.error), 2000)
+  </script>
+</body>
+</html>
