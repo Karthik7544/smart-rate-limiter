@@ -47,7 +47,8 @@ body {
 
 
 .brand { gap: 12px; min-width: 0; }
-.shield {
+
+/* .shield {
   width: 32px;
   height: 32px;
   border: 1px solid #7F7F7F;
@@ -56,7 +57,7 @@ body {
   place-items: center;
   color: var(--green);
   flex: 0 0 auto;
-}
+} */
 
 .brand-title { gap: 10px; flex-wrap: wrap; }
 h1 { margin: 0; font-size: 20px; letter-spacing: 0; line-height: 1.2; }
